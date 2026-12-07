@@ -27,7 +27,7 @@ services:
 networks:
   kid-cal-net:
     driver: bridge
-    internal: false          # Needs outbound for IMAP, Telegram, Google/iCloud, Claude API
+    internal: false          # Needs outbound for IMAP, SMTP, Google/iCloud, Claude API
 
 volumes:
   kid-cal-data:

@@ -1,7 +1,7 @@
 {
   "name": "kid-cal",
   "version": "1.0.0",
-  "description": "School email → calendar + SMS reminder daemon",
+  "description": "School email → calendar + email reminder daemon",
   "main": "dist/index.js",
   "scripts": {
     "build": "tsc",
@@ -16,7 +16,7 @@
   "type": "module",
   "dependencies": {
     "@anthropic-ai/sdk": "^0.73.0",
-    "better-sqlite3": "^12.6.2",
+    "better-sqlite3": "^13.2.0",
     "date-fns": "^4.1.0",
     "date-fns-tz": "^3.2.0",
     "dotenv": "^17.2.3",
@@ -24,6 +24,7 @@
     "html-to-text": "^9.0.5",
     "imapflow": "^1.2.8",
     "mailparser": "^3.9.3",
+    "nodemailer": "^10.6.4",
     "pino": "^10.3.0",
     "tsdav": "^2.1.8",
     "zod": "^4.3.6"
@@ -33,6 +34,7 @@
     "@types/html-to-text": "^9.0.4",
     "@types/mailparser": "^3.4.6",
     "@types/node": "^25.2.1",
+    "@types/nodemailer": "^8.0.2",
     "@vitest/coverage-v8": "^4.0.18",
     "tsx": "^4.21.0",
     "typescript": "^5.9.3",

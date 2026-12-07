@@ -1,8 +1,8 @@
 # kid-cal
 
-School email → calendar + Telegram reminder daemon.
+School email → calendar + email reminder daemon.
 
-Monitors an email inbox (iCloud, Yahoo, or any IMAP provider) for school communications, uses Claude to extract structured events and action items, syncs them to your calendar (iCloud or Google), and sends Telegram reminders for upcoming deadlines.
+Monitors an email inbox (iCloud, Yahoo, or any IMAP provider) for school communications, uses Claude to extract structured events and action items, syncs them to your calendar (iCloud or Google), and emails you reminders for upcoming events and deadlines.
 
 Built as a personal productivity tool, but engineered using the same reliability, idempotency, and integration discipline applied to production backend systems.
 
@@ -17,7 +17,7 @@ Managing school schedules often means:
 - Missed updates and deadlines
 - Fragmented reminders
 
-Kid-Cal automates that flow. It runs as a containerized background service, turning incoming school emails into structured calendar events and pushing Telegram notifications when appropriate.
+Kid-Cal automates that flow. It runs as a containerized background service, turning incoming school emails into structured calendar events and emailing reminders when appropriate.
 
 The goal was not just automation — but building it with strong engineering fundamentals.
 
@@ -32,7 +32,7 @@ sequenceDiagram
     participant Claude as Claude API
     participant DB as SQLite
     participant Cal as Calendar (iCloud/Google)
-    participant TG as Telegram
+    participant Mail as Email (SMTP)
 
     loop Every N minutes
         IMAP->>Filter: Fetch unseen emails
@@ -45,11 +45,11 @@ sequenceDiagram
         Filter->>Cal: Create action item reminders
         Cal-->>Filter: Calendar event IDs
         Filter->>DB: Save calendar IDs
-        Filter->>TG: Alert on failure
+        Filter->>Mail: Alert on failure
     end
 
     loop Every M minutes
-        DB->>TG: Morning reminders for upcoming deadlines
+        DB->>Mail: Morning reminders for upcoming deadlines
     end
 ```
 
@@ -102,42 +102,25 @@ Both providers use deterministic UID/iCalUID values derived from the source data
 
 ### Health Monitoring
 
-Send `/status` to the Telegram bot for a real-time dashboard:
-
-```
-📊 kid-cal status
-
-⏱ Uptime: 2d 3h 15m
-🟢 IMAP: connected
-📬 Email: icloud (user@icloud.com)
-📅 Calendar: icloud
-
-🔄 Last poll: 3m ago
-✅ Last success: 3m ago
-🤖 Last extraction: 1h 15m ago
-
-📈 Totals: 288 polls, 12 extractions
-📧 Processed: 50 emails (3 failed)
-📅 Events: 25 (2 pending sync)
-✅ Action items: 15 (1 pending sync)
-🔜 Upcoming: 4 events, 6 deadlines (7d)
-```
+The daemon logs every poll, extraction and send with pino (`docker logs -f kid-cal` or `kid-cal.log`). Failures that need you (extraction failed, IMAP down) also arrive by email.
 
 ### Reminders
 
-A scheduler runs every N minutes and sends Telegram notifications for:
+A scheduler runs every N minutes and sends an email for:
 - Events happening today (morning reminder)
 - Events starting in 15 minutes
 - Action item deadlines due today
 
-Alerts are also sent on extraction failures and after 8 consecutive IMAP failures.
+Alerts are also sent on extraction failures and once when IMAP fails 8 times in a row.
+
+Each notification is a plain-text mail: the first line is the subject (for example `🔔 STARTING SOON: Winter concert`), the rest is the body. By default it goes from and to the IMAP account, through the same provider's SMTP server and app password. kid-cal ignores these mails when it polls, because they do not come from a school sender. A failed send is not recorded, so the next cycle tries again.
 
 ### Reliability
 
 - Exponential backoff (1s → 4s → 16s) on all external calls
 - Orphaned event retry — DB records without `calendar_event_id` are retried each cycle
 - Graceful shutdown on `SIGTERM`/`SIGINT` with IMAP disconnect and DB close
-- IMAP failure alerting via Telegram after 8 consecutive failures
+- IMAP failure alert by email once at 8 consecutive failures (if SMTP uses the same broken credentials, the alert cannot go out; check the logs)
 
 ---
 
@@ -145,7 +128,7 @@ Alerts are also sent on extraction failures and after 8 consecutive IMAP failure
 
 Even as a personal tool, the system is built with:
 
-**Clear domain boundaries** — Ingestion (IMAP), extraction (Claude), persistence (SQLite), and integration adapters (calendar, Telegram) are fully separated.
+**Clear domain boundaries** — Ingestion (IMAP), extraction (Claude), persistence (SQLite), and integration adapters (calendar, email notifications) are fully separated.
 
 **Provider abstraction** — Email and calendar providers are swappable via config. Adding a new provider means implementing a single interface.
 
@@ -165,11 +148,11 @@ Even as a personal tool, the system is built with:
 | Email | imapflow, mailparser, html-to-text |
 | AI Extraction | Anthropic Claude (structured output + Zod) |
 | Calendar | Google Calendar API (googleapis) or iCloud CalDAV (tsdav) |
-| Notifications | Telegram Bot API |
+| Notifications | Email over SMTP (nodemailer) |
 | Database | SQLite (better-sqlite3, WAL mode) |
 | Config validation | Zod |
 | Logging | pino |
-| Testing | Vitest (236 tests) |
+| Testing | Vitest (244 tests) |
 | Deployment | Docker (recommended) or macOS launchd |
 
 ---
@@ -182,7 +165,6 @@ Even as a personal tool, the system is built with:
 - An email account with IMAP access (iCloud, Yahoo, or any IMAP provider)
 - Anthropic API key from [console.anthropic.com](https://console.anthropic.com)
 - A calendar provider: iCloud account or Google Cloud service account
-- Telegram bot token from [@BotFather](https://t.me/BotFather)
 
 ### Environment Variables
 
@@ -206,8 +188,8 @@ ICLOUD_APP_PASSWORD=xxxx-xxxx-xxxx-xxxx    # Same or separate app-specific passw
 
 SCHOOL_SENDER_DOMAINS=myschool.org,district.edu
 ANTHROPIC_API_KEY=sk-ant-api03-xxxxx...
-TELEGRAM_BOT_TOKEN=1234567890:XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
-TELEGRAM_CHAT_ID=9876543210
+# Reminders are mailed to IMAP_USER via smtp.mail.me.com:587 with IMAP_PASSWORD.
+# NOTIFY_EMAIL_TO=you@example.com          # Optional: send them somewhere else
 ```
 
 **Google Calendar + Yahoo setup:**
@@ -224,8 +206,7 @@ GOOGLE_CALENDAR_ID=xxxxxxxxxx@group.calendar.google.com
 
 SCHOOL_SENDER_DOMAINS=myschool.org
 ANTHROPIC_API_KEY=sk-ant-api03-xxxxx...
-TELEGRAM_BOT_TOKEN=1234567890:XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
-TELEGRAM_CHAT_ID=9876543210
+# Reminders are mailed to IMAP_USER via smtp.mail.yahoo.com:465 with IMAP_PASSWORD.
 ```
 
 **Full reference:**
@@ -247,8 +228,13 @@ TELEGRAM_CHAT_ID=9876543210
 | `GOOGLE_CALENDAR_ID` | google | Target calendar ID |
 | `ICLOUD_USERNAME` | icloud | Apple ID email |
 | `ICLOUD_APP_PASSWORD` | icloud | App-specific password |
-| `TELEGRAM_BOT_TOKEN` | ✓ | Telegram bot token |
-| `TELEGRAM_CHAT_ID` | ✓ | Telegram chat ID for notifications |
+| `NOTIFY_EMAIL_TO` | | Reminder recipient (default: `NOTIFY_EMAIL_FROM`) |
+| `NOTIFY_EMAIL_FROM` | | Sender address (default: `SMTP_USER`, then `IMAP_USER`; must be a full address) |
+| `SMTP_HOST` | | Default by `EMAIL_PROVIDER`: `smtp.mail.me.com` (icloud), `smtp.mail.yahoo.com` (yahoo) |
+| `SMTP_PORT` | | Default: `587` (icloud), `465` (yahoo) |
+| `SMTP_SECURE` | | `true` = implicit TLS, `false` = STARTTLS (default: `true` only on port 465) |
+| `SMTP_USER` | | Default: `IMAP_USER` |
+| `SMTP_PASSWORD` | | Default: `IMAP_PASSWORD` |
 | `CHILD_GRADE` | | Child's grade (default: `5`) |
 | `EXCLUDE_KEYWORDS` | | Comma-separated keywords to filter out |
 | `BLOCKED_SUBJECT_KEYWORDS` | | Comma-separated subject keywords to skip entirely |
@@ -278,8 +264,6 @@ docker compose up -d --build
 ```bash
 docker ps --filter name=kid-cal
 docker logs -f kid-cal
-
-# Send /status to your Telegram bot
 ```
 
 ### Manage

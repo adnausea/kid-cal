@@ -17,7 +17,7 @@ vi.mock('../../src/logger.js', () => ({
 }));
 
 const mockSendNotification = vi.fn();
-vi.mock('../../src/reminders/telegram.js', () => ({
+vi.mock('../../src/reminders/notifier.js', () => ({
   sendNotification: (...args: unknown[]) => mockSendNotification(...args),
 }));
 
@@ -211,7 +211,7 @@ describe('checkAndSendReminders', () => {
     expect(sm.saveReminder).toHaveBeenCalledWith(1, null, 'day_before', 'SM123');
   });
 
-  it('handles SMS failure gracefully (continues with remaining)', async () => {
+  it('handles notification failure gracefully (continues with remaining)', async () => {
     mockToZonedTime.mockReturnValue({ getHours: () => 9 });
     mockSendNotification
       .mockRejectedValueOnce(new Error('Twilio error'))

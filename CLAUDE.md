@@ -1,10 +1,10 @@
 # kid-cal
 
-School email → calendar + Telegram reminder daemon.
+School email → calendar + email reminder daemon.
 
 ## Architecture
 
-IMAP (Yahoo/iCloud) → EmailPoller → EmailFilter → EmailParser → ClaudeExtractor → StateManager (SQLite) → CalendarProvider (Google/iCloud CalDAV) + ReminderScheduler → Telegram (notifications)
+IMAP (Yahoo/iCloud) → EmailPoller → EmailFilter → EmailParser → ClaudeExtractor → StateManager (SQLite) → CalendarProvider (Google/iCloud CalDAV) + ReminderScheduler → Notifier (email over SMTP)
 
 ## Build & Run
 
@@ -21,7 +21,7 @@ npm test          # Run vitest
 - `src/email/` - IMAP polling, parsing (mailparser + html-to-text), school sender filtering
 - `src/extraction/` - Claude API structured output extraction (events + action items)
 - `src/calendar/` - Calendar provider abstraction (Google Calendar API + iCloud CalDAV via tsdav)
-- `src/reminders/` - Telegram notifications + reminder scheduling
+- `src/reminders/` - Email notifications (nodemailer, `notifier.ts`) + reminder scheduling
 - `src/state/` - SQLite (better-sqlite3, WAL mode) state management
 
 ## Key Patterns
@@ -33,7 +33,7 @@ npm test          # Run vitest
 - Read-only IMAP: emails are never marked as read; dedup via DB `processed_emails` table + in-memory cache for non-school emails
 - Orphaned calendar event retry: items with NULL `calendar_event_id` are retried each poll cycle
 - Exponential backoff retry (1s, 4s, 16s) for external services
-- SMS alert after 3 consecutive IMAP failures
+- Email alert once at 8 consecutive IMAP failures
 
 ## Daemon (launchd)
 

@@ -46,10 +46,8 @@ vi.mock('../src/reminders/scheduler.js', () => ({
 }));
 
 const mockSendNotification = vi.fn();
-const mockPollCommands = vi.fn().mockResolvedValue([]);
-vi.mock('../src/reminders/telegram.js', () => ({
+vi.mock('../src/reminders/notifier.js', () => ({
   sendNotification: (...args: unknown[]) => mockSendNotification(...args),
-  pollCommands: (...args: unknown[]) => mockPollCommands(...args),
 }));
 
 vi.mock('../src/health.js', () => {
@@ -65,7 +63,6 @@ vi.mock('../src/health.js', () => {
   const _tracker = new MockHealthTracker();
   return {
     getHealthTracker: () => _tracker,
-    formatStatusMessage: vi.fn().mockReturnValue('status message'),
     resetHealthTracker: vi.fn(),
   };
 });
@@ -79,7 +76,7 @@ vi.mock('../src/state/migrations.js', () => ({
   runMigrations: vi.fn(),
 }));
 
-import { processEmails, withRetry, clearSkippedNonSchoolIds } from '../src/index.js';
+import { processEmails, withRetry, clearSkippedNonSchoolIds, isImapAlertDue, IMAP_FAILURE_ALERT_THRESHOLD } from '../src/index.js';
 import type { EmailPoller } from '../src/email/poller.js';
 import type { StateManager } from '../src/state/manager.js';
 
@@ -417,5 +414,28 @@ describe('withRetry', () => {
     // maxRetries=0 means only 1 attempt, no delay
     await expect(withRetry(fn, 'test', 0)).rejects.toThrow('always fails');
     expect(fn).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('isImapAlertDue', () => {
+  it('uses a threshold of 8 consecutive failures', () => {
+    expect(IMAP_FAILURE_ALERT_THRESHOLD).toBe(8);
+  });
+
+  it('is false below the threshold', () => {
+    for (let n = 0; n < 8; n++) expect(isImapAlertDue(n)).toBe(false);
+  });
+
+  it('is true exactly at the threshold', () => {
+    expect(isImapAlertDue(8)).toBe(true);
+  });
+
+  it('is false after the threshold, so a long outage sends one mail, not one per poll', () => {
+    for (const n of [9, 10, 50, 288]) expect(isImapAlertDue(n)).toBe(false);
+  });
+
+  it('alerts again after the counter resets and reaches the threshold again', () => {
+    const fired = [1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 1, 2, 3, 4, 5, 6, 7, 8].filter(isImapAlertDue);
+    expect(fired).toEqual([8, 8]);
   });
 });

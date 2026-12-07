@@ -1,10 +1,12 @@
 import 'dotenv/config';
 import { z } from 'zod';
 
-const EMAIL_PROVIDER_DEFAULTS: Record<string, { host: string; port: number }> = {
-  yahoo: { host: 'imap.mail.yahoo.com', port: 993 },
-  icloud: { host: 'imap.mail.me.com', port: 993 },
+const EMAIL_PROVIDER_DEFAULTS: Record<string, { host: string; port: number; smtpHost: string; smtpPort: number }> = {
+  yahoo: { host: 'imap.mail.yahoo.com', port: 993, smtpHost: 'smtp.mail.yahoo.com', smtpPort: 465 },
+  icloud: { host: 'imap.mail.me.com', port: 993, smtpHost: 'smtp.mail.me.com', smtpPort: 587 },
 };
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const configSchema = z.object({
   // Email provider ('yahoo' | 'icloud' | custom via IMAP_HOST/IMAP_PORT)
@@ -36,9 +38,15 @@ const configSchema = z.object({
   ICLOUD_USERNAME: z.string().optional(),
   ICLOUD_APP_PASSWORD: z.string().optional(),
 
-  // Telegram
-  TELEGRAM_BOT_TOKEN: z.string(),
-  TELEGRAM_CHAT_ID: z.string(),
+  // Email notifications (reminders + alerts). SMTP defaults to the IMAP account.
+  SMTP_HOST: z.string().optional(),
+  SMTP_PORT: z.coerce.number().optional(),
+  // 'true' = implicit TLS (port 465 style), 'false' = STARTTLS. Default: true only on port 465.
+  SMTP_SECURE: z.enum(['true', 'false', '']).optional(),
+  SMTP_USER: z.string().optional(),
+  SMTP_PASSWORD: z.string().optional(),
+  NOTIFY_EMAIL_FROM: z.string().optional(),
+  NOTIFY_EMAIL_TO: z.string().optional(),
 
   // Polling
   POLL_INTERVAL_MINUTES: z.coerce.number().default(5),
@@ -65,14 +73,30 @@ const configSchema = z.object({
   // Logging
   LOG_LEVEL: z.enum(['trace', 'debug', 'info', 'warn', 'error', 'fatal']).default('info'),
 }).transform((data) => {
-  // Resolve IMAP host/port from provider defaults if not explicitly set
+  // Resolve IMAP/SMTP host/port and notification addresses from defaults if not explicitly set
   const providerDefaults = EMAIL_PROVIDER_DEFAULTS[data.EMAIL_PROVIDER]!;
+  const smtpPort = data.SMTP_PORT || providerDefaults.smtpPort;
+  const smtpUser = data.SMTP_USER || data.IMAP_USER;
+  const notifyFrom = data.NOTIFY_EMAIL_FROM || smtpUser;
   return {
     ...data,
     IMAP_HOST: data.IMAP_HOST ?? providerDefaults.host,
     IMAP_PORT: data.IMAP_PORT ?? providerDefaults.port,
+    SMTP_HOST: data.SMTP_HOST || providerDefaults.smtpHost,
+    SMTP_PORT: smtpPort,
+    SMTP_SECURE: data.SMTP_SECURE ? data.SMTP_SECURE === 'true' : smtpPort === 465,
+    SMTP_USER: smtpUser,
+    SMTP_PASSWORD: data.SMTP_PASSWORD || data.IMAP_PASSWORD,
+    NOTIFY_EMAIL_FROM: notifyFrom,
+    NOTIFY_EMAIL_TO: data.NOTIFY_EMAIL_TO || notifyFrom,
   };
 }).superRefine((data, ctx) => {
+  if (!EMAIL_RE.test(data.NOTIFY_EMAIL_FROM)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'NOTIFY_EMAIL_FROM must be an email address (defaults to SMTP_USER, then IMAP_USER)', path: ['NOTIFY_EMAIL_FROM'] });
+  }
+  if (!EMAIL_RE.test(data.NOTIFY_EMAIL_TO)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'NOTIFY_EMAIL_TO must be an email address (defaults to NOTIFY_EMAIL_FROM)', path: ['NOTIFY_EMAIL_TO'] });
+  }
   if (data.CALENDAR_PROVIDER === 'google') {
     if (!data.GOOGLE_SERVICE_ACCOUNT_EMAIL) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'GOOGLE_SERVICE_ACCOUNT_EMAIL is required when CALENDAR_PROVIDER=google', path: ['GOOGLE_SERVICE_ACCOUNT_EMAIL'] });

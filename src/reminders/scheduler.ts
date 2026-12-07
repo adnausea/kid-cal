@@ -2,7 +2,7 @@ import { toZonedTime } from 'date-fns-tz';
 import { getConfig } from '../config.js';
 import { getLogger } from '../logger.js';
 import { StateManager } from '../state/manager.js';
-import { sendNotification } from './telegram.js';
+import { sendNotification } from './notifier.js';
 import { formatReminderMessage } from './templates.js';
 
 const logger = getLogger();

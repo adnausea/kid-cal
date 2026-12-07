@@ -9,12 +9,18 @@ import { isSchoolEmail, isBlockedSubject } from './email/filter.js';
 import { extractFromEmail } from './extraction/extractor.js';
 import { createCalendarEvent, createActionItemReminder } from './calendar/service.js';
 import { checkAndSendReminders } from './reminders/scheduler.js';
-import { sendNotification, pollCommands } from './reminders/telegram.js';
+import { sendNotification } from './reminders/notifier.js';
 import { formatProcessedEmailMessage } from './reminders/templates.js';
-import { getHealthTracker, formatStatusMessage } from './health.js';
+import { getHealthTracker } from './health.js';
 
 const MAX_RETRIES = 3;
 const RETRY_BASE_MS = 1000;
+export const IMAP_FAILURE_ALERT_THRESHOLD = 8;
+
+/** True only on the failure that reaches the threshold, so an outage sends one alert, not one per poll. */
+export function isImapAlertDue(consecutiveFailures: number): boolean {
+  return consecutiveFailures === IMAP_FAILURE_ALERT_THRESHOLD;
+}
 
 export async function withRetry<T>(
   fn: () => Promise<T>,
@@ -285,24 +291,6 @@ export async function retryOrphanedCalendarEvents(stateManager: StateManager): P
   }
 }
 
-export async function handleCommands(stateManager: StateManager): Promise<void> {
-  const logger = getLogger();
-  const health = getHealthTracker();
-
-  try {
-    const commands = await pollCommands();
-    for (const cmd of commands) {
-      if (cmd === '/status') {
-        const statusMsg = formatStatusMessage(health.getStats(), stateManager.getDbStats());
-        await sendNotification(statusMsg);
-        logger.info('Responded to /status command');
-      }
-    }
-  } catch (error) {
-    logger.debug({ error }, 'Command polling failed');
-  }
-}
-
 async function main(): Promise<void> {
   const config = getConfig();
   const logger = getLogger();
@@ -353,8 +341,8 @@ async function main(): Promise<void> {
         'Email processing cycle failed',
       );
 
-      // Alert after 8 consecutive IMAP failures
-      if (health.getConsecutiveImapFailures() >= 8) {
+      // Alert once when the 8th consecutive IMAP failure happens (counter resets on success)
+      if (isImapAlertDue(health.getConsecutiveImapFailures())) {
         try {
           await sendNotification(
             `⚠️ kid-cal: 8 consecutive IMAP failures. Check credentials and connectivity.`
@@ -381,9 +369,6 @@ async function main(): Promise<void> {
     } catch (error) {
       logger.error({ error }, 'Reminder check failed');
     }
-
-    // Check for Telegram commands (/status)
-    await handleCommands(stateManager);
 
     // Wait for next poll cycle
     if (running) {

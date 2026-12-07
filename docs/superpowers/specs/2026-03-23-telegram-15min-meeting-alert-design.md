@@ -1,5 +1,7 @@
 # Design: Telegram 15-Minute Pre-Meeting Alert
 
+> **Superseded 2026-12-07:** Telegram was removed. Notifications, including this 15-minute alert, now go by email through `src/reminders/notifier.ts`. The scheduling logic described here is unchanged.
+
 **Date:** 2026-03-23
 **Status:** Approved
 

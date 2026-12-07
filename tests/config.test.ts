@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 // We need to test getConfig fresh each time, so we use dynamic import with resetModules
 describe('getConfig', () => {
@@ -11,8 +11,6 @@ describe('getConfig', () => {
     GOOGLE_SERVICE_ACCOUNT_EMAIL: 'test@project.iam.gserviceaccount.com',
     GOOGLE_PRIVATE_KEY: '-----BEGIN RSA PRIVATE KEY-----\\nfake\\n-----END RSA PRIVATE KEY-----',
     GOOGLE_CALENDAR_ID: 'cal-id',
-    TELEGRAM_BOT_TOKEN: 'test-bot-token',
-    TELEGRAM_CHAT_ID: '123456789',
   };
 
   const icloudEnv = {
@@ -24,8 +22,6 @@ describe('getConfig', () => {
     CALENDAR_PROVIDER: 'icloud',
     ICLOUD_USERNAME: 'user@icloud.com',
     ICLOUD_APP_PASSWORD: 'icloud-app-pass',
-    TELEGRAM_BOT_TOKEN: 'test-bot-token',
-    TELEGRAM_CHAT_ID: '123456789',
   };
 
   beforeEach(() => {
@@ -216,5 +212,142 @@ describe('getConfig', () => {
     } finally {
       process.env = originalEnv;
     }
+  });
+});
+
+describe('getConfig — email notifications', () => {
+  const NOTIFY_KEYS = ['SMTP_HOST', 'SMTP_PORT', 'SMTP_SECURE', 'SMTP_USER', 'SMTP_PASSWORD', 'NOTIFY_EMAIL_FROM', 'NOTIFY_EMAIL_TO', 'EMAIL_PROVIDER'];
+
+  const baseEnv = {
+    IMAP_USER: 'parent@icloud.com',
+    IMAP_PASSWORD: 'imap-app-pass',
+    SCHOOL_SENDER_DOMAINS: 'school.org',
+    ANTHROPIC_API_KEY: 'sk-test',
+    CALENDAR_PROVIDER: 'icloud',
+    ICLOUD_USERNAME: 'parent@icloud.com',
+    ICLOUD_APP_PASSWORD: 'icloud-app-pass',
+  };
+
+  let originalEnv: NodeJS.ProcessEnv;
+
+  beforeEach(() => {
+    vi.resetModules();
+    vi.mock('dotenv/config', () => ({}));
+    originalEnv = { ...process.env };
+    for (const k of NOTIFY_KEYS) delete process.env[k];
+  });
+
+  async function load(env: Record<string, string>) {
+    Object.assign(process.env, baseEnv, env);
+    const { getConfig } = await import('../src/config.js');
+    return getConfig();
+  }
+
+  async function expectExit(env: Record<string, string>, pathFragment: string) {
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => { throw new Error('exit'); });
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await expect(load(env)).rejects.toThrow('exit');
+      expect(exitSpy).toHaveBeenCalledWith(1);
+      expect(errSpy.mock.calls.map((c) => String(c[0])).join('\n')).toContain(pathFragment);
+    } finally {
+      exitSpy.mockRestore();
+      errSpy.mockRestore();
+    }
+  }
+
+  afterEach(() => {
+    process.env = originalEnv;
+  });
+
+  it('does not require any Telegram variable', async () => {
+    const config = await load({ EMAIL_PROVIDER: 'icloud' });
+    expect(config).not.toHaveProperty('TELEGRAM_BOT_TOKEN');
+    expect(config).not.toHaveProperty('TELEGRAM_CHAT_ID');
+  });
+
+  it('defaults SMTP to iCloud submission (587) and the IMAP account', async () => {
+    const config = await load({ EMAIL_PROVIDER: 'icloud' });
+    expect(config.SMTP_HOST).toBe('smtp.mail.me.com');
+    expect(config.SMTP_PORT).toBe(587);
+    expect(config.SMTP_SECURE).toBe(false);
+    expect(config.SMTP_USER).toBe('parent@icloud.com');
+    expect(config.SMTP_PASSWORD).toBe('imap-app-pass');
+    expect(config.NOTIFY_EMAIL_FROM).toBe('parent@icloud.com');
+    expect(config.NOTIFY_EMAIL_TO).toBe('parent@icloud.com');
+  });
+
+  it('defaults SMTP to Yahoo implicit TLS (465)', async () => {
+    const config = await load({ EMAIL_PROVIDER: 'yahoo', IMAP_USER: 'parent@yahoo.com' });
+    expect(config.SMTP_HOST).toBe('smtp.mail.yahoo.com');
+    expect(config.SMTP_PORT).toBe(465);
+    expect(config.SMTP_SECURE).toBe(true);
+    expect(config.NOTIFY_EMAIL_TO).toBe('parent@yahoo.com');
+  });
+
+  it('lets SMTP_SECURE force implicit TLS on a non-465 port', async () => {
+    const config = await load({ EMAIL_PROVIDER: 'icloud', SMTP_PORT: '2465', SMTP_SECURE: 'true' });
+    expect(config.SMTP_PORT).toBe(2465);
+    expect(config.SMTP_SECURE).toBe(true);
+  });
+
+  it('lets SMTP_SECURE=false force STARTTLS on port 465', async () => {
+    const config = await load({ EMAIL_PROVIDER: 'yahoo', IMAP_USER: 'p@yahoo.com', SMTP_SECURE: 'false' });
+    expect(config.SMTP_PORT).toBe(465);
+    expect(config.SMTP_SECURE).toBe(false);
+  });
+
+  it('treats an empty SMTP_PORT as unset instead of port 0', async () => {
+    const config = await load({ EMAIL_PROVIDER: 'icloud', SMTP_PORT: '' });
+    expect(config.SMTP_PORT).toBe(587);
+    expect(config.SMTP_SECURE).toBe(false);
+  });
+
+  it('exits on an invalid SMTP_SECURE value', async () => {
+    await expectExit({ EMAIL_PROVIDER: 'icloud', SMTP_SECURE: 'yes' }, 'SMTP_SECURE');
+  });
+
+  it('honours explicit SMTP and recipient overrides', async () => {
+    const config = await load({
+      EMAIL_PROVIDER: 'icloud',
+      SMTP_HOST: 'smtp.example.com',
+      SMTP_PORT: '2525',
+      SMTP_USER: 'sender@example.com',
+      SMTP_PASSWORD: 'smtp-pass',
+      NOTIFY_EMAIL_TO: 'phone@example.org',
+    });
+    expect(config.SMTP_HOST).toBe('smtp.example.com');
+    expect(config.SMTP_PORT).toBe(2525);
+    expect(config.SMTP_USER).toBe('sender@example.com');
+    expect(config.SMTP_PASSWORD).toBe('smtp-pass');
+    expect(config.NOTIFY_EMAIL_FROM).toBe('sender@example.com');
+    expect(config.NOTIFY_EMAIL_TO).toBe('phone@example.org');
+  });
+
+  it('uses NOTIFY_EMAIL_FROM as recipient when only FROM is set', async () => {
+    const config = await load({ EMAIL_PROVIDER: 'icloud', IMAP_USER: 'parent', NOTIFY_EMAIL_FROM: 'parent@icloud.com' });
+    expect(config.SMTP_USER).toBe('parent');
+    expect(config.NOTIFY_EMAIL_FROM).toBe('parent@icloud.com');
+    expect(config.NOTIFY_EMAIL_TO).toBe('parent@icloud.com');
+  });
+
+  it('treats empty strings as unset (docker env_file style)', async () => {
+    const config = await load({ EMAIL_PROVIDER: 'icloud', SMTP_HOST: '', SMTP_SECURE: '', SMTP_USER: '', SMTP_PASSWORD: '', NOTIFY_EMAIL_TO: '' });
+    expect(config.SMTP_HOST).toBe('smtp.mail.me.com');
+    expect(config.SMTP_USER).toBe('parent@icloud.com');
+    expect(config.SMTP_PASSWORD).toBe('imap-app-pass');
+    expect(config.NOTIFY_EMAIL_TO).toBe('parent@icloud.com');
+  });
+
+  it('exits when IMAP_USER is a bare username and no sender address is set', async () => {
+    await expectExit({ EMAIL_PROVIDER: 'icloud', IMAP_USER: 'parent' }, 'NOTIFY_EMAIL_FROM');
+  });
+
+  it('exits when NOTIFY_EMAIL_TO is not an email address', async () => {
+    await expectExit({ EMAIL_PROVIDER: 'icloud', NOTIFY_EMAIL_TO: 'not-an-address' }, 'NOTIFY_EMAIL_TO');
+  });
+
+  it('exits when NOTIFY_EMAIL_TO contains spaces', async () => {
+    await expectExit({ EMAIL_PROVIDER: 'icloud', NOTIFY_EMAIL_TO: 'a b@example.com' }, 'NOTIFY_EMAIL_TO');
   });
 });

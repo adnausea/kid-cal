@@ -1,5 +1,7 @@
 # 15-Minute Pre-Meeting Telegram Alert Implementation Plan
 
+> **Superseded 2026-12-07:** Telegram was removed. Notifications, including this 15-minute alert, now go by email through `src/reminders/notifier.ts`. The scheduling logic described here is unchanged.
+
 > **For agentic workers:** REQUIRED: Use superpowers:subagent-driven-development (if subagents available) or superpowers:executing-plans to implement this plan. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Send a Telegram notification 15 minutes before any timed calendar event starts, firing at any time of day with a 30-minute catch-up window for daemon downtime.
