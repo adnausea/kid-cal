@@ -1,5 +1,7 @@
 # kid-cal
 
+> **Retired 2026-12-27.** kid-cal does not run anywhere, and this repository is archived (read-only). To bring it back, unarchive it on GitHub and set up a `.env` (see Setup).
+
 School email → calendar + email reminder daemon.
 
 Monitors an email inbox (iCloud, Yahoo, or any IMAP provider) for school communications, uses Claude to extract structured events and action items, syncs them to your calendar (iCloud or Google), and emails you reminders for upcoming events and deadlines.
